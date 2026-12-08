@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Auto Corner Scan & Soft Remover</title>
+  <title>AI Smart Watermark Remover</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -57,7 +57,7 @@
       border-color: #14b8a6;
       font-weight: 600;
     }
-    button.scan-btn {
+    button.ai-btn {
       background: #7c3aed;
       border-color: #8b5cf6;
       font-weight: 600;
@@ -71,7 +71,7 @@
       font-size: 13px;
       color: #cbd5e1;
       background: #131822;
-      border-left: 3px solid #14b8a6;
+      border-left: 3px solid #8b5cf6;
       padding: 8px 12px;
       border-radius: 8px;
       max-width: 940px;
@@ -89,14 +89,13 @@
   </style>
 </head>
 <body>
-  <h2>Auto Corner Scan & Soft Remover</h2>
+  <h2>AI Smart Watermark Remover</h2>
 
   <div class="panel">
     <input type="file" id="upload" accept="image/*" />
 
-    <button id="autoScanBtn" class="scan-btn">Auto Scan Corners</button>
-    <button id="tapDetectBtn" class="active">Tap Logo Auto</button>
-    <button id="brushModeBtn">Soft Brush</button>
+    <button id="aiModeBtn" class="ai-btn active">AI Smart Heal</button>
+    <button id="tapLogoBtn">Tap Logo AI</button>
 
     <div class="control">
       <label for="softness">Softness:</label>
@@ -105,9 +104,9 @@
     </div>
 
     <div class="control">
-      <label for="size">Range:</label>
-      <input type="range" id="size" min="16" max="95" value="42" />
-      <span id="sizeVal">42</span>
+      <label for="size">Brush/Range:</label>
+      <input type="range" id="size" min="14" max="90" value="38" />
+      <span id="sizeVal">38</span>
     </div>
 
     <button id="undoBtn">Undo</button>
@@ -116,16 +115,15 @@
   </div>
 
   <div id="status">
-    Photo chunein: <b>Auto Scan Corners</b> dabayein ya logo par <b>1 tap</b> karein.
+    <b>AI Smart Heal:</b> Watermark/logo ke upar brush chalayein ya <b>Tap Logo AI</b> se logo ke beech mein 1 baar tap karein.
   </div>
 
   <canvas id="canvas"></canvas>
 
   <script>
     const upload = document.getElementById("upload");
-    const autoScanBtn = document.getElementById("autoScanBtn");
-    const tapDetectBtn = document.getElementById("tapDetectBtn");
-    const brushModeBtn = document.getElementById("brushModeBtn");
+    const aiModeBtn = document.getElementById("aiModeBtn");
+    const tapLogoBtn = document.getElementById("tapLogoBtn");
     const softnessInput = document.getElementById("softness");
     const softVal = document.getElementById("softVal");
     const sizeInput = document.getElementById("size");
@@ -139,7 +137,7 @@
 
     let originalImage = null;
     let history = [];
-    let mode = "tapDetect"; // "tapDetect" | "brush"
+    let mode = "aiHeal"; // "aiHeal" | "tapLogo"
     let drawing = false;
     let strokeMask = null;
     let strokeSnapshot = null;
@@ -154,25 +152,25 @@
 
     function setMode(m, btn, msg) {
       mode = m;
-      tapDetectBtn.classList.remove("active");
-      brushModeBtn.classList.remove("active");
+      aiModeBtn.classList.remove("active");
+      tapLogoBtn.classList.remove("active");
       if (btn) btn.classList.add("active");
       statusEl.innerHTML = msg;
     }
 
-    tapDetectBtn.addEventListener("click", () => {
+    aiModeBtn.addEventListener("click", () => {
       setMode(
-        "tapDetect",
-        tapDetectBtn,
-        "<b>Tap Logo Auto:</b> Star/logo ke center mein 1 baar tap karein — tool khud logo pixels select karke soft heal karega."
+        "aiHeal",
+        aiModeBtn,
+        "<b>AI Smart Heal:</b> Logo/mark ke upar ungli/mouse fer kar chhodein — aas-paas ke texture se smart heal hoga."
       );
     });
 
-    brushModeBtn.addEventListener("click", () => {
+    tapLogoBtn.addEventListener("click", () => {
       setMode(
-        "brush",
-        brushModeBtn,
-        "<b>Soft Brush:</b> Logo ke upar ungli/mouse fer kar chhodein — auto soft heal hoga."
+        "tapLogo",
+        tapLogoBtn,
+        "<b>Tap Logo AI:</b> Star/logo ke center mein 1 baar tap karein — logo area detect karke AI Smart Heal chalega."
       );
     });
 
@@ -204,7 +202,7 @@
           ctx.drawImage(img, 0, 0, w, h);
           history = [];
           saveHistory();
-          statusEl.textContent = "Photo load ho gayi. Auto Scan Corners dabayein ya logo par tap karein.";
+          statusEl.textContent = "Photo load ho gayi. AI Smart Heal se brush chalayein ya Tap Logo AI se tap karein.";
         };
         img.src = ev.target.result;
       };
@@ -241,21 +239,22 @@
       }
 
       ctx.save();
-      ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+      ctx.fillStyle = "rgba(139, 92, 246, 0.30)";
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    function detectLogoAtPoint(d, w, h, cx, cy, radius, outMask, allowFallback) {
+    function detectLogoAtPoint(d, w, h, cx, cy, radius) {
+      const outMask = new Uint8Array(w * h);
       const outerR = Math.round(radius * 1.45);
       const rs = [], gs = [], bs = [];
 
       for (let y = Math.max(0, cy - outerR); y < Math.min(h, cy + outerR); y++) {
         for (let x = Math.max(0, cx - outerR); x < Math.min(w, cx + outerR); x++) {
           const dist = Math.hypot(x - cx, y - cy);
-          if (dist >= radius * 0.95 && dist <= outerR) {
+          if (dist >= radius * 0.98 && dist <= outerR) {
             const idx = (y * w + x) * 4;
             rs.push(d[idx]);
             gs.push(d[idx + 1]);
@@ -264,7 +263,7 @@
         }
       }
 
-      if (!rs.length) return 0;
+      if (!rs.length) return outMask;
 
       rs.sort((a, b) => a - b);
       gs.sort((a, b) => a - b);
@@ -272,57 +271,66 @@
       const mid = Math.floor(rs.length / 2);
       const bgR = rs[mid], bgG = gs[mid], bgB = bs[mid];
 
-      const tapIdx = (Math.max(0, Math.min(h - 1, cy)) * w + Math.max(0, Math.min(w - 1, cx))) * 4;
-      const logoR = d[tapIdx], logoG = d[tapIdx + 1], logoB = d[tapIdx + 2];
-      const logoDiff = Math.hypot(logoR - bgR, logoG - bgG, logoB - bgB);
+      const sx = Math.max(0, Math.min(w - 1, cx));
+      const sy = Math.max(0, Math.min(h - 1, cy));
+      const cIdx = (sy * w + sx) * 4;
+      const logoR = d[cIdx], logoG = d[cIdx + 1], logoB = d[cIdx + 2];
+      const centerDiff = Math.hypot(logoR - bgR, logoG - bgG, logoB - bgB);
 
-      let detectedCount = 0;
+      let count = 0;
       for (let y = Math.max(0, cy - radius); y < Math.min(h, cy + radius); y++) {
         for (let x = Math.max(0, cx - radius); x < Math.min(w, cx + radius); x++) {
-          const dist = Math.hypot(x - cx, y - cy);
+          const dx = x - cx;
+          const dy = y - cy;
+          const dist = Math.hypot(dx, dy);
           if (dist > radius) continue;
+
+          const angle = Math.abs(Math.atan2(dy, dx));
+          const axisAlign = Math.abs(Math.cos(2 * angle));
+          const allowedR = radius * (0.42 + 0.58 * axisAlign);
+          if (dist > allowedR) continue;
+
           const idx = (y * w + x) * 4;
           const diffBg = Math.hypot(d[idx] - bgR, d[idx + 1] - bgG, d[idx + 2] - bgB);
-          const diffTap = Math.hypot(d[idx] - logoR, d[idx + 1] - logoG, d[idx + 2] - logoB);
+          const diffCenter = Math.hypot(d[idx] - logoR, d[idx + 1] - logoG, d[idx + 2] - logoB);
 
-          if ((logoDiff > 22 && diffTap < Math.max(45, logoDiff * 0.8)) || diffBg > 38) {
+          if ((centerDiff > 16 && diffCenter < Math.max(52, centerDiff * 0.88)) || diffBg > 28) {
             outMask[y * w + x] = 1;
-            detectedCount++;
+            count++;
           }
         }
       }
 
-      if (detectedCount < 15 && allowFallback) {
-        const rFall = Math.max(10, Math.round(radius * 0.55));
+      const dilated = new Uint8Array(outMask);
+      for (let y = Math.max(1, cy - radius); y < Math.min(h - 1, cy + radius); y++) {
+        for (let x = Math.max(1, cx - radius); x < Math.min(w - 1, cx + radius); x++) {
+          if (outMask[y * w + x]) {
+            dilated[y * w + (x - 1)] = 1;
+            dilated[y * w + (x + 1)] = 1;
+            dilated[(y - 1) * w + x] = 1;
+            dilated[(y + 1) * w + x] = 1;
+          }
+        }
+      }
+
+      if (count < 12) {
+        const rFall = Math.max(10, Math.round(radius * 0.65));
         for (let y = Math.max(0, cy - rFall); y < Math.min(h, cy + rFall); y++) {
           for (let x = Math.max(0, cx - rFall); x < Math.min(w, cx + rFall); x++) {
-            if (Math.hypot(x - cx, y - cy) <= rFall) {
-              outMask[y * w + x] = 1;
-              detectedCount++;
+            const dx = x - cx, dy = y - cy;
+            const dist = Math.hypot(dx, dy);
+            const axisAlign = Math.abs(Math.cos(2 * Math.abs(Math.atan2(dy, dx))));
+            if (dist <= rFall * (0.35 + 0.65 * axisAlign)) {
+              dilated[y * w + x] = 1;
             }
           }
         }
       }
 
-      return detectedCount;
+      return dilated;
     }
 
-    function dilateMask(maskArr, w, h) {
-      const out = new Uint8Array(maskArr);
-      for (let y = 1; y < h - 1; y++) {
-        for (let x = 1; x < w - 1; x++) {
-          if (maskArr[y * w + x]) {
-            out[y * w + (x - 1)] = 1;
-            out[y * w + (x + 1)] = 1;
-            out[(y - 1) * w + x] = 1;
-            out[(y + 1) * w + x] = 1;
-          }
-        }
-      }
-      return out;
-    }
-
-    function applyAutoSoftHeal(snapshot, maskArr) {
+    function runAiSmartHeal(snapshot, maskArr) {
       if (!snapshot || !maskArr) return;
       const w = canvas.width;
       const h = canvas.height;
@@ -499,49 +507,18 @@
       saveHistory();
     }
 
-    autoScanBtn.addEventListener("click", () => {
-      if (!originalImage) return;
-      statusEl.textContent = "Konon mein logo scan ho raha hai...";
-      const w = canvas.width;
-      const h = canvas.height;
-      const r = Math.max(24, Number(sizeInput.value));
-      const snap = ctx.getImageData(0, 0, w, h);
-      const mask = new Uint8Array(w * h);
-
-      const corners = [
-        { x: w - Math.round(r * 1.25), y: h - Math.round(r * 1.25) },
-        { x: Math.round(r * 1.25), y: h - Math.round(r * 1.25) },
-        { x: w - Math.round(r * 1.25), y: Math.round(r * 1.25) },
-        { x: Math.round(r * 1.25), y: Math.round(r * 1.25) }
-      ];
-
-      setTimeout(() => {
-        let found = 0;
-        for (const c of corners) {
-          found += detectLogoAtPoint(snap.data, w, h, c.x, c.y, r, mask, false);
-        }
-        if (found > 12) {
-          applyAutoSoftHeal(snap, dilateMask(mask, w, h));
-          statusEl.textContent = "Auto Corner Scan complete! Agar logo kisi aur jagah ho toh us par 1 tap karein.";
-        } else {
-          statusEl.textContent = "Konon mein clear logo nahi mila — logo ke upar 1 baar tap karein.";
-        }
-      }, 15);
-    });
-
     function onPointerDown(e) {
       if (!originalImage) return;
       const pt = getCanvasPoint(e);
 
-      if (mode === "tapDetect") {
-        statusEl.textContent = "Logo detect ho raha hai...";
+      if (mode === "tapLogo") {
+        statusEl.textContent = "Logo detect aur AI Smart Heal chal raha hai...";
         const rangeR = Number(sizeInput.value);
         const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const mask = new Uint8Array(canvas.width * canvas.height);
         setTimeout(() => {
-          detectLogoAtPoint(snap.data, canvas.width, canvas.height, pt.x, pt.y, rangeR, mask, true);
-          applyAutoSoftHeal(snap, dilateMask(mask, canvas.width, canvas.height));
-          statusEl.textContent = "Auto Detect & Soft Heal complete!";
+          const mask = detectLogoAtPoint(snap.data, canvas.width, canvas.height, pt.x, pt.y, rangeR);
+          runAiSmartHeal(snap, mask);
+          statusEl.textContent = "AI Smart Heal complete! Download PNG se save karein.";
         }, 15);
         return;
       }
@@ -553,7 +530,7 @@
     }
 
     function onPointerMove(e) {
-      if (!drawing || !originalImage || mode !== "brush") return;
+      if (!drawing || !originalImage || mode !== "aiHeal") return;
       if (e.cancelable) e.preventDefault();
       const pt = getCanvasPoint(e);
       addMaskCircle(pt.x, pt.y, Number(sizeInput.value));
@@ -566,10 +543,10 @@
       const msk = strokeMask;
       strokeSnapshot = null;
       strokeMask = null;
-      statusEl.textContent = "Soft heal chal raha hai...";
+      statusEl.textContent = "AI Smart Heal process ho raha hai...";
       setTimeout(() => {
-        applyAutoSoftHeal(snap, msk);
-        statusEl.textContent = "Done! Download PNG se save karein.";
+        runAiSmartHeal(snap, msk);
+        statusEl.textContent = "Done! Zaroorat pade toh dobara chalayein ya Download PNG dabayein.";
       }, 15);
     }
 
@@ -601,7 +578,7 @@
     downloadBtn.addEventListener("click", () => {
       if (!originalImage) return;
       const a = document.createElement("a");
-      a.download = "clean-result.png";
+      a.download = "ai-smart-clean.png";
       a.href = canvas.toDataURL("image/png");
       a.click();
     });
