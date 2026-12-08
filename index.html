@@ -3,14 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Watermark Remover</title>
+  <title>Smart Offline Watermark & Mark Remover</title>
   <style>
+    * { box-sizing: border-box; }
     body {
-      font-family: system-ui, sans-serif;
-      background: #111318;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f1117;
       color: #f3f4f6;
       margin: 0;
-      padding: 16px;
+      padding: 14px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -19,79 +20,266 @@
     h2 {
       margin: 4px 0;
       font-size: 18px;
+      text-align: center;
     }
-    .bar {
+    .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
       justify-content: center;
-      background: #1b1f2a;
-      padding: 12px;
+      background: #1a1e29;
+      padding: 10px 12px;
       border-radius: 10px;
+      border: 1px solid #2d3343;
+      max-width: 960px;
+      width: 100%;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #232836;
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 13px;
     }
     button, input[type="file"] {
-      padding: 8px 12px;
-      border-radius: 6px;
-      border: 1px solid #4b5563;
-      background: #262b36;
+      padding: 8px 11px;
+      border-radius: 7px;
+      border: 1px solid #475569;
+      background: #262c3a;
       color: #fff;
+      font-size: 13px;
       cursor: pointer;
+    }
+    button.active {
+      background: #059669;
+      border-color: #10b981;
+      font-weight: 600;
+    }
+    button.compare {
+      background: #7c3aed;
+      border-color: #8b5cf6;
+      font-weight: 600;
+      touch-action: none;
     }
     button.primary {
       background: #2563eb;
-      border-color: #2563eb;
+      border-color: #3b82f6;
       font-weight: 600;
     }
-    canvas {
-      border: 1px solid #374151;
-      border-radius: 8px;
-      max-width: 100%;
-      background: #090b10;
-      touch-action: none;
-      cursor: crosshair;
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
-    #status {
+    .hint {
       font-size: 13px;
       color: #cbd5e1;
-      text-align: center;
+      background: #161a23;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border-left: 3px solid #10b981;
+      max-width: 960px;
+      width: 100%;
+    }
+    .canvas-wrap {
+      position: relative;
+      max-width: 100%;
+      max-height: 72vh;
+      overflow: auto;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      background: #090b10;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .badge {
+      position: sticky;
+      top: 8px;
+      left: 8px;
+      z-index: 5;
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      pointer-events: none;
+      display: none;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      touch-action: none;
+      cursor: crosshair;
     }
   </style>
 </head>
 <body>
-  <h2>Watermark Remover</h2>
+  <h2>Smart Offline Mark Remover (No Blur)</h2>
 
-  <div class="bar">
+  <div class="toolbar">
     <input type="file" id="upload" accept="image/*" />
-    <label>Size: <input type="range" id="size" min="8" max="60" value="24" /></label>
-    <button id="undo">Undo</button>
-    <button id="reset">Reset</button>
-    <button class="primary" id="save">Download PNG</button>
+
+    <button id="smartModeBtn" class="active">Smart Auto-Fill</button>
+    <button id="sourceBtn">Set Clone Source</button>
+    <button id="cloneModeBtn">Soft Clone</button>
+    <button id="cropModeBtn">Crop</button>
+    <button id="applyCropBtn" style="display:none;">Apply Crop</button>
+
+    <div class="group">
+      <label for="brushSize">Brush:</label>
+      <input type="range" id="brushSize" min="6" max="70" value="22" />
+      <span id="sizeVal">22</span>
+    </div>
+
+    <div class="group">
+      <span>Zoom:</span>
+      <button id="zoom1Btn" class="active">1x</button>
+      <button id="zoom2Btn">2x</button>
+      <button id="zoom3Btn">3x</button>
+    </div>
+
+    <button id="beforeBtn" class="compare">Hold: Before</button>
+    <button id="undoBtn">Undo</button>
+    <button id="resetBtn">Reset</button>
+    <button class="primary" id="downloadBtn">Download PNG</button>
   </div>
 
-  <div id="status">1. Photo chunein → 2. Watermark ke upar ungli/mouse ghisayein → 3. Download PNG dabayein.</div>
-  <canvas id="canvas"></canvas>
+  <div class="hint" id="hintText">
+    <b>Smart Auto-Fill:</b> Logo/mark ke upar paint karein. Original aur edited fark dekhne ke liye <b>Hold: Before</b> button dabaye rakhein.
+  </div>
+
+  <div class="canvas-wrap">
+    <div id="viewBadge" class="badge">BEFORE (Original)</div>
+    <canvas id="canvas"></canvas>
+  </div>
 
   <script>
     const upload = document.getElementById("upload");
-    const sizeInput = document.getElementById("size");
-    const undoBtn = document.getElementById("undo");
-    const resetBtn = document.getElementById("reset");
-    const saveBtn = document.getElementById("save");
-    const statusEl = document.getElementById("status");
+    const smartModeBtn = document.getElementById("smartModeBtn");
+    const sourceBtn = document.getElementById("sourceBtn");
+    const cloneModeBtn = document.getElementById("cloneModeBtn");
+    const cropModeBtn = document.getElementById("cropModeBtn");
+    const applyCropBtn = document.getElementById("applyCropBtn");
+    const brushSizeInput = document.getElementById("brushSize");
+    const sizeVal = document.getElementById("sizeVal");
+    const zoom1Btn = document.getElementById("zoom1Btn");
+    const zoom2Btn = document.getElementById("zoom2Btn");
+    const zoom3Btn = document.getElementById("zoom3Btn");
+    const beforeBtn = document.getElementById("beforeBtn");
+    const viewBadge = document.getElementById("viewBadge");
+    const undoBtn = document.getElementById("undoBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const hintText = document.getElementById("hintText");
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-    let baseImg = null;
+    let originalImg = null;
     let history = [];
+    let mode = "smart"; // "smart" | "setSource" | "clone" | "crop"
     let drawing = false;
+    let showingBefore = false;
+    let savedBeforeCanvas = null;
     let mask = null;
-    let snapshot = null;
+    let baseSnapshot = null;
+    let sourcePt = null;
+    let firstClonePt = null;
+    let cloneOffset = null;
+    let cropStart = null;
+    let cropRect = null;
+    let zoomLevel = 1;
 
-    function pushHistory() {
+    brushSizeInput.addEventListener("input", () => {
+      sizeVal.textContent = brushSizeInput.value;
+    });
+
+    function setZoom(z, btn) {
+      zoomLevel = z;
+      [zoom1Btn, zoom2Btn, zoom3Btn].forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      if (canvas.width) {
+        canvas.style.maxWidth = z === 1 ? "100%" : "none";
+        canvas.style.width = z === 1 ? "" : (canvas.width * z) + "px";
+      }
+    }
+
+    zoom1Btn.addEventListener("click", () => setZoom(1, zoom1Btn));
+    zoom2Btn.addEventListener("click", () => setZoom(2, zoom2Btn));
+    zoom3Btn.addEventListener("click", () => setZoom(3, zoom3Btn));
+
+    function setMode(newMode, activeBtn, hint) {
+      mode = newMode;
+      [smartModeBtn, sourceBtn, cloneModeBtn, cropModeBtn].forEach(b => b.classList.remove("active"));
+      if (activeBtn) activeBtn.classList.add("active");
+      applyCropBtn.style.display = newMode === "crop" ? "inline-block" : "none";
+      hintText.innerHTML = hint;
+    }
+
+    smartModeBtn.addEventListener("click", () => {
+      setMode("smart", smartModeBtn, "<b>Smart Auto-Fill:</b> Logo ke upar paint karein — ungli uthate hi aas-paas ka clean texture match hokar mark bhar jayega.");
+    });
+
+    sourceBtn.addEventListener("click", () => {
+      setMode("setSource", sourceBtn, "<b>Set Clone Source:</b> Image mein logo ke bagal ki saaf jagah par tap karein.");
+    });
+
+    cloneModeBtn.addEventListener("click", () => {
+      setMode("clone", cloneModeBtn, "<b>Soft Clone:</b> Logo ke upar paint karein. Kinare soft blend honge taaki nishan na dikhe.");
+    });
+
+    cropModeBtn.addEventListener("click", () => {
+      setMode("crop", cropModeBtn, "<b>Crop:</b> Jitni photo rakhni hai us par box banayein, phir <b>Apply Crop</b> dabayein.");
+    });
+
+    // Before / After comparison (hold to view original)
+    function showBeforeView() {
+      if (!originalImg || showingBefore || !canvas.width || !canvas.height) return;
+      showingBefore = true;
+      savedBeforeCanvas = document.createElement("canvas");
+      savedBeforeCanvas.width = canvas.width;
+      savedBeforeCanvas.height = canvas.height;
+      savedBeforeCanvas.getContext("2d").drawImage(canvas, 0, 0);
+
+      canvas.width = originalImg.width;
+      canvas.height = originalImg.height;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalImg, 0, 0);
+      viewBadge.style.display = "block";
+      beforeBtn.classList.add("active");
+    }
+
+    function showAfterView() {
+      if (!showingBefore || !savedBeforeCanvas) return;
+      showingBefore = false;
+      canvas.width = savedBeforeCanvas.width;
+      canvas.height = savedBeforeCanvas.height;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(savedBeforeCanvas, 0, 0);
+      savedBeforeCanvas = null;
+      viewBadge.style.display = "none";
+      beforeBtn.classList.remove("active");
+    }
+
+    beforeBtn.addEventListener("mousedown", showBeforeView);
+    beforeBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      showBeforeView();
+    }, { passive: false });
+
+    window.addEventListener("mouseup", showAfterView);
+    window.addEventListener("touchend", showAfterView);
+    window.addEventListener("touchcancel", showAfterView);
+
+    function saveState() {
       if (!canvas.width || !canvas.height) return;
       history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
-      if (history.length > 10) history.shift();
+      if (history.length > 15) history.shift();
     }
 
     upload.addEventListener("change", (e) => {
@@ -101,41 +289,36 @@
       reader.onload = (ev) => {
         const img = new Image();
         img.onload = () => {
-          // Keep max dimension reasonable so mobile browser never hangs
-          const maxSide = 1600;
-          let w = img.width;
-          let h = img.height;
-          if (w > maxSide || h > maxSide) {
-            const scale = Math.min(maxSide / w, maxSide / h);
-            w = Math.round(w * scale);
-            h = Math.round(h * scale);
-          }
-          baseImg = img;
-          canvas.width = w;
-          canvas.height = h;
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
+          showAfterView();
+          originalImg = img;
+          canvas.width = img.width;
+          canvas.height = img.height;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0);
           history = [];
-          pushHistory();
-          statusEl.textContent = "Photo load ho gayi. Watermark ke upar brush chalayein.";
+          sourcePt = null;
+          cloneOffset = null;
+          cropRect = null;
+          setZoom(1, zoom1Btn);
+          saveState();
         };
         img.src = ev.target.result;
       };
       reader.readAsDataURL(file);
     });
 
-    function getPt(e) {
+    function getPos(e) {
       const rect = canvas.getBoundingClientRect();
-      const cx = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX;
-      const cy = e.touches && e.touches[0] ? e.touches[0].clientY : e.clientY;
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
       return {
-        x: Math.floor(((cx - rect.left) / rect.width) * canvas.width),
-        y: Math.floor(((cy - rect.top) / rect.height) * canvas.height)
+        x: Math.floor(((clientX - rect.left) / rect.width) * canvas.width),
+        y: Math.floor(((clientY - rect.top) / rect.height) * canvas.height)
       };
     }
 
-    function markArea(cx, cy) {
-      const r = Number(sizeInput.value);
+    function paintMask(cx, cy) {
+      const r = Number(brushSizeInput.value);
       const w = canvas.width;
       const h = canvas.height;
       const r2 = r * r;
@@ -156,21 +339,21 @@
       }
 
       ctx.save();
-      ctx.fillStyle = "rgba(59, 130, 246, 0.35)";
+      ctx.fillStyle = "rgba(16, 185, 129, 0.35)";
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    function removeWatermarkInMask() {
-      if (!snapshot || !mask) return;
+    function runSmartInpaint() {
+      if (!baseSnapshot || !mask) return;
       const w = canvas.width;
       const h = canvas.height;
-      const out = new ImageData(new Uint8ClampedArray(snapshot.data), w, h);
-      const d = out.data;
+      const imgData = new ImageData(new Uint8ClampedArray(baseSnapshot.data), w, h);
+      const data = imgData.data;
 
-      let minX = w, minY = h, maxX = 0, maxY = 0, total = 0;
+      let minX = w, minY = h, maxX = 0, maxY = 0, count = 0;
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           if (mask[y * w + x]) {
@@ -178,135 +361,289 @@
             if (x > maxX) maxX = x;
             if (y < minY) minY = y;
             if (y > maxY) maxY = y;
-            total++;
+            count++;
           }
         }
       }
-      if (!total) return;
+      if (!count) return;
 
-      // Sample clean pixels outside the brush area around the watermark
-      const samples = [];
-      const pad = 24;
-      const sx0 = Math.max(2, minX - pad);
-      const sx1 = Math.min(w - 3, maxX + pad);
-      const sy0 = Math.max(2, minY - pad);
-      const sy1 = Math.min(h - 3, maxY + pad);
+      const pad = 28;
+      const sMinX = Math.max(4, minX - pad);
+      const sMinY = Math.max(4, minY - pad);
+      const sMaxX = Math.min(w - 5, maxX + pad);
+      const sMaxY = Math.min(h - 5, maxY + pad);
 
-      for (let y = sy0; y <= sy1; y += 3) {
-        for (let x = sx0; x <= sx1; x += 3) {
-          if (!mask[y * w + x]) {
-            const idx = (y * w + x) * 4;
-            samples.push({ x, y, r: d[idx], g: d[idx + 1], b: d[idx + 2] });
+      const candidates = [];
+      const step = Math.max(2, Math.floor(Math.max(maxX - minX, maxY - minY) / 18));
+      for (let y = sMinY; y <= sMaxY; y += step) {
+        for (let x = sMinX; x <= sMaxX; x += step) {
+          let clean = true;
+          for (let py = -3; py <= 3 && clean; py++) {
+            for (let px = -3; px <= 3; px++) {
+              if (mask[(y + py) * w + (x + px)]) clean = false;
+            }
           }
+          if (clean) candidates.push({ x, y });
         }
       }
 
-      const work = new Uint8Array(mask);
-      const dirs = [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
-      let left = total;
-      let passes = 0;
+      const dirs = [
+        [-1, 0], [1, 0], [0, -1], [0, 1],
+        [-1, -1], [1, -1], [-1, 1], [1, 1]
+      ];
+      const workMask = new Uint8Array(mask);
+      let remaining = count;
+      let safety = 0;
 
-      while (left > 0 && passes < 250) {
-        passes++;
-        const edge = [];
+      while (remaining > 0 && safety < 400) {
+        safety++;
+        const boundary = [];
+
         for (let y = minY; y <= maxY; y++) {
           for (let x = minX; x <= maxX; x++) {
-            const i = y * w + x;
-            if (!work[i]) continue;
-            let nCount = 0;
-            for (let k = 0; k < dirs.length; k++) {
-              const nx = x + dirs[k][0], ny = y + dirs[k][1];
-              if (nx >= 0 && nx < w && ny >= 0 && ny < h && !work[ny * w + nx]) {
-                nCount++;
+            const idx = y * w + x;
+            if (!workMask[idx]) continue;
+            let knownNeighbors = 0;
+            for (let d = 0; d < dirs.length; d++) {
+              const nx = x + dirs[d][0];
+              const ny = y + dirs[d][1];
+              if (nx >= 0 && nx < w && ny >= 0 && ny < h && !workMask[ny * w + nx]) {
+                knownNeighbors++;
               }
             }
-            if (nCount > 0) edge.push({ x, y, nCount });
-          }
-        }
-        if (!edge.length) break;
-        edge.sort((a, b) => b.nCount - a.nCount);
-
-        for (let i = 0; i < edge.length; i++) {
-          const { x, y } = edge[i];
-          let nr = 0, ng = 0, nb = 0, nc = 0;
-          for (let k = 0; k < dirs.length; k++) {
-            const nx = x + dirs[k][0], ny = y + dirs[k][1];
-            if (nx >= 0 && nx < w && ny >= 0 && ny < h && !work[ny * w + nx]) {
-              const ni = (ny * w + nx) * 4;
-              nr += d[ni]; ng += d[ni + 1]; nb += d[ni + 2];
-              nc++;
+            if (knownNeighbors > 0) {
+              boundary.push({ x, y, knownNeighbors });
             }
           }
+        }
 
-          let best = null;
-          let bestDist = Infinity;
-          for (let s = 0; s < samples.length; s++) {
-            const sp = samples[s];
-            const dist = (sp.x - x) * (sp.x - x) + (sp.y - y) * (sp.y - y);
-            if (dist < bestDist) {
-              bestDist = dist;
-              best = sp;
+        if (!boundary.length) break;
+        boundary.sort((a, b) => b.knownNeighbors - a.knownNeighbors);
+
+        for (let i = 0; i < boundary.length; i++) {
+          const { x, y } = boundary[i];
+          let bestCand = null;
+          let bestScore = Infinity;
+
+          if (candidates.length > 0) {
+            for (let c = 0; c < candidates.length; c++) {
+              const cand = candidates[c];
+              let score = 0;
+              let matched = 0;
+              for (let py = -2; py <= 2; py++) {
+                for (let px = -2; px <= 2; px++) {
+                  const tx = x + px, ty = y + py;
+                  const sx = cand.x + px, sy = cand.y + py;
+                  if (tx < 0 || tx >= w || ty < 0 || ty >= h) continue;
+                  if (sx < 0 || sx >= w || sy < 0 || sy >= h) continue;
+                  if (!workMask[ty * w + tx] && !workMask[sy * w + sx]) {
+                    const ti = (ty * w + tx) * 4;
+                    const si = (sy * w + sx) * 4;
+                    const dr = data[ti] - data[si];
+                    const dg = data[ti + 1] - data[si + 1];
+                    const db = data[ti + 2] - data[si + 2];
+                    score += dr * dr + dg * dg + db * db;
+                    matched++;
+                  }
+                }
+              }
+              if (matched > 0) {
+                const distPenalty = ((cand.x - x) * (cand.x - x) + (cand.y - y) * (cand.y - y)) * 0.08;
+                const normScore = (score / matched) + distPenalty;
+                if (normScore < bestScore) {
+                  bestScore = normScore;
+                  bestCand = cand;
+                }
+              }
             }
           }
 
           const outIdx = (y * w + x) * 4;
-          if (best && nc > 0) {
-            d[outIdx] = Math.round(best.r * 0.65 + (nr / nc) * 0.35);
-            d[outIdx + 1] = Math.round(best.g * 0.65 + (ng / nc) * 0.35);
-            d[outIdx + 2] = Math.round(best.b * 0.65 + (nb / nc) * 0.35);
-          } else if (nc > 0) {
-            d[outIdx] = Math.round(nr / nc);
-            d[outIdx + 1] = Math.round(ng / nc);
-            d[outIdx + 2] = Math.round(nb / nc);
+          if (bestCand) {
+            const srcIdx = (bestCand.y * w + bestCand.x) * 4;
+            let nr = 0, ng = 0, nb = 0, nc = 0;
+            for (let d = 0; d < dirs.length; d++) {
+              const nx = x + dirs[d][0], ny = y + dirs[d][1];
+              if (nx >= 0 && nx < w && ny >= 0 && ny < h && !workMask[ny * w + nx]) {
+                const ni = (ny * w + nx) * 4;
+                nr += data[ni]; ng += data[ni + 1]; nb += data[ni + 2];
+                nc++;
+              }
+            }
+            if (nc > 0) {
+              data[outIdx] = Math.round(data[srcIdx] * 0.78 + (nr / nc) * 0.22);
+              data[outIdx + 1] = Math.round(data[srcIdx + 1] * 0.78 + (ng / nc) * 0.22);
+              data[outIdx + 2] = Math.round(data[srcIdx + 2] * 0.78 + (nb / nc) * 0.22);
+            } else {
+              data[outIdx] = data[srcIdx];
+              data[outIdx + 1] = data[srcIdx + 1];
+              data[outIdx + 2] = data[srcIdx + 2];
+            }
+          } else {
+            let nr = 0, ng = 0, nb = 0, nc = 0;
+            for (let d = 0; d < dirs.length; d++) {
+              const nx = x + dirs[d][0], ny = y + dirs[d][1];
+              if (nx >= 0 && nx < w && ny >= 0 && ny < h && !workMask[ny * w + nx]) {
+                const ni = (ny * w + nx) * 4;
+                nr += data[ni]; ng += data[ni + 1]; nb += data[ni + 2];
+                nc++;
+              }
+            }
+            if (nc > 0) {
+              data[outIdx] = Math.round(nr / nc);
+              data[outIdx + 1] = Math.round(ng / nc);
+              data[outIdx + 2] = Math.round(nb / nc);
+            }
           }
-          d[outIdx + 3] = 255;
-          work[y * w + x] = 0;
-          left--;
+          data[outIdx + 3] = 255;
+          workMask[y * w + x] = 0;
+          remaining--;
         }
       }
 
-      ctx.putImageData(out, 0, 0);
-      pushHistory();
+      ctx.putImageData(imgData, 0, 0);
+      saveState();
     }
 
-    function startDraw(e) {
-      if (!baseImg) return;
-      drawing = true;
-      snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      mask = new Uint8Array(canvas.width * canvas.height);
-      const pt = getPt(e);
-      markArea(pt.x, pt.y);
-      statusEl.textContent = "Watermark area mark ho raha hai... ungli hatayein.";
+    function softCloneAt(x, y) {
+      const r = Number(brushSizeInput.value);
+      if (!cloneOffset) {
+        const dx = x > r * 2 ? -Math.round(r * 1.5) : Math.round(r * 1.5);
+        cloneOffset = { dx, dy: 0 };
+      }
+      const sx = Math.max(0, Math.min(canvas.width - r * 2, x + cloneOffset.dx - r));
+      const sy = Math.max(0, Math.min(canvas.height - r * 2, y + cloneOffset.dy - r));
+
+      const patchCanvas = document.createElement("canvas");
+      patchCanvas.width = r * 2;
+      patchCanvas.height = r * 2;
+      const pCtx = patchCanvas.getContext("2d");
+
+      pCtx.drawImage(canvas, sx, sy, r * 2, r * 2, 0, 0, r * 2, r * 2);
+      pCtx.globalCompositeOperation = "destination-in";
+      const grad = pCtx.createRadialGradient(r, r, r * 0.45, r, r, r);
+      grad.addColorStop(0, "rgba(0,0,0,1)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      pCtx.fillStyle = grad;
+      pCtx.fillRect(0, 0, r * 2, r * 2);
+
+      ctx.drawImage(patchCanvas, x - r, y - r);
     }
 
-    function moveDraw(e) {
-      if (!drawing || !baseImg) return;
+    function redrawCrop() {
+      if (!history.length) return;
+      ctx.putImageData(history[history.length - 1], 0, 0);
+      if (cropRect) {
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
+        ctx.restore();
+      }
+    }
+
+    function onStart(e) {
+      if (!originalImg || showingBefore) return;
+      const pos = getPos(e);
+
+      if (mode === "setSource") {
+        sourcePt = pos;
+        cloneOffset = null;
+        firstClonePt = null;
+        setMode("clone", cloneModeBtn, "<b>Source set!</b> Ab logo ke upar paint karein.");
+        return;
+      }
+
+      if (mode === "crop") {
+        drawing = true;
+        cropStart = pos;
+        cropRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
+        return;
+      }
+
+      if (mode === "smart") {
+        drawing = true;
+        baseSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        mask = new Uint8Array(canvas.width * canvas.height);
+        paintMask(pos.x, pos.y);
+        return;
+      }
+
+      if (mode === "clone") {
+        saveState();
+        drawing = true;
+        if (sourcePt && !firstClonePt) {
+          firstClonePt = pos;
+          cloneOffset = {
+            dx: sourcePt.x - firstClonePt.x,
+            dy: sourcePt.y - firstClonePt.y
+          };
+        }
+        softCloneAt(pos.x, pos.y);
+      }
+    }
+
+    function onMove(e) {
+      if (!drawing || !originalImg || showingBefore) return;
       if (e.cancelable) e.preventDefault();
-      const pt = getPt(e);
-      markArea(pt.x, pt.y);
+      const pos = getPos(e);
+
+      if (mode === "crop" && cropStart) {
+        cropRect = {
+          x: Math.min(cropStart.x, pos.x),
+          y: Math.min(cropStart.y, pos.y),
+          w: Math.abs(pos.x - cropStart.x),
+          h: Math.abs(pos.y - cropStart.y)
+        };
+        redrawCrop();
+        return;
+      }
+
+      if (mode === "smart") {
+        paintMask(pos.x, pos.y);
+      } else if (mode === "clone") {
+        softCloneAt(pos.x, pos.y);
+      }
     }
 
-    function endDraw() {
+    function onEnd() {
       if (!drawing) return;
       drawing = false;
-      statusEl.textContent = "Watermark hataya ja raha hai...";
-      setTimeout(() => {
-        removeWatermarkInMask();
-        mask = null;
-        snapshot = null;
-        statusEl.textContent = "Ho gaya! Zaroorat ho toh dobara ghisayein ya Download PNG dabayein.";
-      }, 15);
+      if (mode === "smart") {
+        hintText.innerHTML = "Processing... please wait.";
+        setTimeout(() => {
+          runSmartInpaint();
+          mask = null;
+          baseSnapshot = null;
+          hintText.innerHTML = "<b>Done!</b> Fark dekhne ke liye <b>Hold: Before</b> dabaye rakhein.";
+        }, 20);
+      }
     }
 
-    canvas.addEventListener("mousedown", startDraw);
-    canvas.addEventListener("mousemove", moveDraw);
-    window.addEventListener("mouseup", endDraw);
+    canvas.addEventListener("mousedown", onStart);
+    canvas.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onEnd);
 
-    canvas.addEventListener("touchstart", startDraw, { passive: false });
-    canvas.addEventListener("touchmove", moveDraw, { passive: false });
-    window.addEventListener("touchend", endDraw);
+    canvas.addEventListener("touchstart", onStart, { passive: false });
+    canvas.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onEnd);
+
+    applyCropBtn.addEventListener("click", () => {
+      if (!cropRect || cropRect.w < 10 || cropRect.h < 10 || !history.length) return;
+      ctx.putImageData(history[history.length - 1], 0, 0);
+      const cropped = ctx.getImageData(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
+      canvas.width = Math.round(cropRect.w);
+      canvas.height = Math.round(cropRect.h);
+      ctx.putImageData(cropped, 0, 0);
+      cropRect = null;
+      history = [];
+      saveState();
+      setZoom(1, zoom1Btn);
+    });
 
     undoBtn.addEventListener("click", () => {
+      if (showingBefore) return;
       if (history.length > 1) {
         history.pop();
         ctx.putImageData(history[history.length - 1], 0, 0);
@@ -314,19 +651,28 @@
     });
 
     resetBtn.addEventListener("click", () => {
-      if (!baseImg) return;
+      if (!originalImg) return;
+      showAfterView();
+      canvas.width = originalImg.width;
+      canvas.height = originalImg.height;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalImg, 0, 0);
       history = [];
-      pushHistory();
+      sourcePt = null;
+      cloneOffset = null;
+      firstClonePt = null;
+      cropRect = null;
+      setZoom(1, zoom1Btn);
+      saveState();
     });
 
-    saveBtn.addEventListener("click", () => {
-      if (!baseImg) return;
-      const a = document.createElement("a");
-      a.download = "watermark-removed.png";
-      a.href = canvas.toDataURL("image/png");
-      a.click();
+    downloadBtn.addEventListener("click", () => {
+      if (!originalImg) return;
+      if (showingBefore) showAfterView();
+      const link = document.createElement("a");
+      link.download = "clean-image.png";
+      link.href = canvas.toDataURL("image/png");
+      link.click();
     });
   </script>
 </body>
