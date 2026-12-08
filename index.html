@@ -3,42 +3,56 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Offline Spot / Corner Remover</title>
+  <title>Offline Clone & Crop Tool</title>
   <style>
     body {
       font-family: system-ui, sans-serif;
       background: #111318;
       color: #f3f4f6;
       margin: 0;
-      padding: 20px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 14px;
+      gap: 12px;
     }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
+      justify-content: center;
       background: #1c2029;
-      padding: 12px 16px;
+      padding: 12px;
       border-radius: 10px;
+      max-width: 900px;
+    }
+    .hint {
+      font-size: 13px;
+      color: #cbd5e1;
+      text-align: center;
+      max-width: 760px;
     }
     canvas {
       border: 1px solid #374151;
       border-radius: 8px;
       max-width: 100%;
       background: #0b0d11;
+      touch-action: none;
       cursor: crosshair;
     }
     button, input[type="file"] {
-      padding: 8px 12px;
+      padding: 8px 11px;
       border-radius: 6px;
       border: 1px solid #4b5563;
       background: #262b36;
       color: #fff;
+      font-size: 13px;
       cursor: pointer;
+    }
+    button.active {
+      background: #059669;
+      border-color: #059669;
     }
     button.primary {
       background: #2563eb;
@@ -47,20 +61,22 @@
   </style>
 </head>
 <body>
-  <h2>Offline Area Heal / Blur Tool</h2>
+  <h2>Offline Clone & Crop Tool</h2>
 
   <div class="toolbar">
     <input type="file" id="upload" accept="image/*" />
-    <label>Brush Size: <input type="range" id="brushSize" min="8" max="80" value="28" /></label>
-    <label>Mode:
-      <select id="mode">
-        <option value="blur">Soft Blur (Fast)</option>
-        <option value="sample">Neighbor Sample Heal</option>
-      </select>
-    </label>
+    <label>Size: <input type="range" id="brushSize" min="10" max="90" value="30" /></label>
+    <button id="setSourceBtn">1. Set Clean Source</button>
+    <button id="cloneBtn" class="active">2. Clone Over Mark</button>
+    <button id="cropModeBtn">Crop Box</button>
+    <button id="applyCropBtn">Apply Crop</button>
     <button id="undoBtn">Undo</button>
     <button id="resetBtn">Reset</button>
     <button class="primary" id="downloadBtn">Download PNG</button>
+  </div>
+
+  <div class="hint" id="hintText">
+    Pehle <b>Set Clean Source</b> dabakar logo ke bagal ke saaf hisse par tap karein, phir <b>Clone Over Mark</b> se logo ke upar ungli/mouse ghisayein.
   </div>
 
   <canvas id="canvas"></canvas>
@@ -68,21 +84,49 @@
   <script>
     const upload = document.getElementById("upload");
     const brushSizeInput = document.getElementById("brushSize");
-    const modeSelect = document.getElementById("mode");
+    const setSourceBtn = document.getElementById("setSourceBtn");
+    const cloneBtn = document.getElementById("cloneBtn");
+    const cropModeBtn = document.getElementById("cropModeBtn");
+    const applyCropBtn = document.getElementById("applyCropBtn");
     const undoBtn = document.getElementById("undoBtn");
     const resetBtn = document.getElementById("resetBtn");
     const downloadBtn = document.getElementById("downloadBtn");
+    const hintText = document.getElementById("hintText");
     const canvas = document.getElementById("canvas");
     const ctx = canvas.getContext("2d");
 
     let originalImg = null;
     let history = [];
-    let drawing = false;
+    let tool = "clone"; // "setSource" | "clone" | "crop"
+    let sourcePoint = null;
+    let firstStrokePoint = null;
+    let offset = null;
+    let active = false;
+    let cropStart = null;
+    let cropRect = null;
+
+    function setActiveButton(btn) {
+      [setSourceBtn, cloneBtn, cropModeBtn].forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+    }
 
     function saveState() {
       if (!canvas.width || !canvas.height) return;
       history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
       if (history.length > 15) history.shift();
+    }
+
+    function redrawWithCropOverlay() {
+      if (!history.length) return;
+      ctx.putImageData(history[history.length - 1], 0, 0);
+      if (cropRect) {
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
+        ctx.restore();
+      }
     }
 
     upload.addEventListener("change", (e) => {
@@ -98,6 +142,9 @@
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0);
           history = [];
+          sourcePoint = null;
+          offset = null;
+          cropRect = null;
           saveState();
         };
         img.src = ev.target.result;
@@ -105,57 +152,128 @@
       reader.readAsDataURL(file);
     });
 
+    setSourceBtn.addEventListener("click", () => {
+      tool = "setSource";
+      setActiveButton(setSourceBtn);
+      hintText.innerHTML = "Ab image mein <b>saaf (clean) jagah</b> par tap karein jahan se texture copy karna hai.";
+    });
+
+    cloneBtn.addEventListener("click", () => {
+      tool = "clone";
+      setActiveButton(cloneBtn);
+      hintText.innerHTML = "Ab logo ke upar brush chalayein. (Agar source set nahi kiya toh bagal ka hissa apne aap liya jayega.)";
+    });
+
+    cropModeBtn.addEventListener("click", () => {
+      tool = "crop";
+      setActiveButton(cropModeBtn);
+      hintText.innerHTML = "Jitna hissa rakhna hai us par box banayein, phir <b>Apply Crop</b> dabayein.";
+    });
+
     function getPos(e) {
       const rect = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
       return {
-        x: (e.clientX - rect.left) * scaleX,
-        y: (e.clientY - rect.top) * scaleY
+        x: ((clientX - rect.left) / rect.width) * canvas.width,
+        y: ((clientY - rect.top) / rect.height) * canvas.height
       };
     }
 
-    function applyStroke(x, y) {
+    function cloneAt(x, y) {
       const r = Number(brushSizeInput.value);
-      const mode = modeSelect.value;
+      if (!offset) {
+        // Default: take clean area slightly to the left/top of target
+        const dx = x > r * 2 ? -r * 1.6 : r * 1.6;
+        offset = { dx, dy: 0 };
+      }
+      const sx = Math.max(0, Math.min(canvas.width - r * 2, x + offset.dx - r));
+      const sy = Math.max(0, Math.min(canvas.height - r * 2, y + offset.dy - r));
 
-      if (mode === "blur") {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.filter = "blur(10px)";
-        ctx.drawImage(canvas, 0, 0);
-        ctx.restore();
-      } else {
-        const offsetX = r * 1.5;
-        const sx = Math.max(0, Math.min(canvas.width - r * 2, x + offsetX - r));
-        const sy = Math.max(0, Math.min(canvas.height - r * 2, y - r));
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.clip();
-        ctx.drawImage(canvas, sx, sy, r * 2, r * 2, x - r, y - r, r * 2, r * 2);
-        ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(canvas, sx, sy, r * 2, r * 2, x - r, y - r, r * 2, r * 2);
+      ctx.restore();
+    }
+
+    function onStart(e) {
+      if (!originalImg) return;
+      const pos = getPos(e);
+
+      if (tool === "setSource") {
+        sourcePoint = pos;
+        offset = null;
+        firstStrokePoint = null;
+        tool = "clone";
+        setActiveButton(cloneBtn);
+        hintText.innerHTML = "Source set ho gaya! Ab logo ke upar ungli/mouse ghisayein.";
+        return;
+      }
+
+      if (tool === "crop") {
+        active = true;
+        cropStart = pos;
+        cropRect = { x: pos.x, y: pos.y, w: 0, h: 0 };
+        return;
+      }
+
+      saveState();
+      active = true;
+      if (sourcePoint && !firstStrokePoint) {
+        firstStrokePoint = pos;
+        offset = {
+          dx: sourcePoint.x - firstStrokePoint.x,
+          dy: sourcePoint.y - firstStrokePoint.y
+        };
+      }
+      cloneAt(pos.x, pos.y);
+    }
+
+    function onMove(e) {
+      if (!active || !originalImg) return;
+      if (e.cancelable) e.preventDefault();
+      const pos = getPos(e);
+
+      if (tool === "crop" && cropStart) {
+        cropRect = {
+          x: Math.min(cropStart.x, pos.x),
+          y: Math.min(cropStart.y, pos.y),
+          w: Math.abs(pos.x - cropStart.x),
+          h: Math.abs(pos.y - cropStart.y)
+        };
+        redrawWithCropOverlay();
+        return;
+      }
+
+      if (tool === "clone") {
+        cloneAt(pos.x, pos.y);
       }
     }
 
-    canvas.addEventListener("mousedown", (e) => {
-      if (!originalImg) return;
+    function onEnd() {
+      active = false;
+    }
+
+    canvas.addEventListener("mousedown", onStart);
+    canvas.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onEnd);
+
+    canvas.addEventListener("touchstart", onStart, { passive: false });
+    canvas.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onEnd);
+
+    applyCropBtn.addEventListener("click", () => {
+      if (!cropRect || cropRect.w < 10 || cropRect.h < 10 || !history.length) return;
+      ctx.putImageData(history[history.length - 1], 0, 0);
+      const cropped = ctx.getImageData(cropRect.x, cropRect.y, cropRect.w, cropRect.h);
+      canvas.width = Math.round(cropRect.w);
+      canvas.height = Math.round(cropRect.h);
+      ctx.putImageData(cropped, 0, 0);
+      cropRect = null;
+      history = [];
       saveState();
-      drawing = true;
-      const pos = getPos(e);
-      applyStroke(pos.x, pos.y);
-    });
-
-    canvas.addEventListener("mousemove", (e) => {
-      if (!drawing) return;
-      const pos = getPos(e);
-      applyStroke(pos.x, pos.y);
-    });
-
-    window.addEventListener("mouseup", () => {
-      drawing = false;
     });
 
     undoBtn.addEventListener("click", () => {
@@ -167,16 +285,22 @@
 
     resetBtn.addEventListener("click", () => {
       if (!originalImg) return;
+      canvas.width = originalImg.width;
+      canvas.height = originalImg.height;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(originalImg, 0, 0);
       history = [];
+      sourcePoint = null;
+      offset = null;
+      firstStrokePoint = null;
+      cropRect = null;
       saveState();
     });
 
     downloadBtn.addEventListener("click", () => {
       if (!originalImg) return;
       const link = document.createElement("a");
-      link.download = "edited-offline.png";
+      link.download = "cleaned-offline.png";
       link.href = canvas.toDataURL("image/png");
       link.click();
     });
