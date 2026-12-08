@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Auto Soft Watermark Remover</title>
+  <title>Auto Corner Scan & Soft Remover</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -20,7 +20,6 @@
     h2 {
       margin: 2px 0;
       font-size: 19px;
-      letter-spacing: 0.2px;
     }
     .panel {
       display: flex;
@@ -32,7 +31,7 @@
       border: 1px solid #283146;
       padding: 12px 14px;
       border-radius: 12px;
-      max-width: 920px;
+      max-width: 940px;
       width: 100%;
     }
     .control {
@@ -58,7 +57,7 @@
       border-color: #14b8a6;
       font-weight: 600;
     }
-    button.auto-btn {
+    button.scan-btn {
       background: #7c3aed;
       border-color: #8b5cf6;
       font-weight: 600;
@@ -75,7 +74,7 @@
       border-left: 3px solid #14b8a6;
       padding: 8px 12px;
       border-radius: 8px;
-      max-width: 920px;
+      max-width: 940px;
       width: 100%;
     }
     canvas {
@@ -90,24 +89,25 @@
   </style>
 </head>
 <body>
-  <h2>Auto Soft Watermark Remover</h2>
+  <h2>Auto Corner Scan & Soft Remover</h2>
 
   <div class="panel">
     <input type="file" id="upload" accept="image/*" />
 
-    <button id="autoSoftBtn" class="active">Auto Soft Brush</button>
-    <button id="autoCornerBtn" class="auto-btn">Auto Corner Heal</button>
+    <button id="autoScanBtn" class="scan-btn">Auto Scan Corners</button>
+    <button id="tapDetectBtn" class="active">Tap Logo Auto</button>
+    <button id="brushModeBtn">Soft Brush</button>
 
     <div class="control">
       <label for="softness">Softness:</label>
-      <input type="range" id="softness" min="20" max="100" value="75" />
-      <span id="softVal">75%</span>
+      <input type="range" id="softness" min="20" max="100" value="70" />
+      <span id="softVal">70%</span>
     </div>
 
     <div class="control">
-      <label for="size">Area:</label>
-      <input type="range" id="size" min="14" max="90" value="36" />
-      <span id="sizeVal">36</span>
+      <label for="size">Range:</label>
+      <input type="range" id="size" min="16" max="95" value="42" />
+      <span id="sizeVal">42</span>
     </div>
 
     <button id="undoBtn">Undo</button>
@@ -116,15 +116,16 @@
   </div>
 
   <div id="status">
-    Photo chunein: <b>Auto Soft Brush</b> se mark par tap/ghisayein (auto soft heal hoga) ya <b>Auto Corner Heal</b> se kone ka mark auto clean karein.
+    Photo chunein: <b>Auto Scan Corners</b> dabayein ya logo par <b>1 tap</b> karein.
   </div>
 
   <canvas id="canvas"></canvas>
 
   <script>
     const upload = document.getElementById("upload");
-    const autoSoftBtn = document.getElementById("autoSoftBtn");
-    const autoCornerBtn = document.getElementById("autoCornerBtn");
+    const autoScanBtn = document.getElementById("autoScanBtn");
+    const tapDetectBtn = document.getElementById("tapDetectBtn");
+    const brushModeBtn = document.getElementById("brushModeBtn");
     const softnessInput = document.getElementById("softness");
     const softVal = document.getElementById("softVal");
     const sizeInput = document.getElementById("size");
@@ -138,6 +139,7 @@
 
     let originalImage = null;
     let history = [];
+    let mode = "tapDetect"; // "tapDetect" | "brush"
     let drawing = false;
     let strokeMask = null;
     let strokeSnapshot = null;
@@ -148,6 +150,30 @@
 
     sizeInput.addEventListener("input", () => {
       sizeVal.textContent = sizeInput.value;
+    });
+
+    function setMode(m, btn, msg) {
+      mode = m;
+      tapDetectBtn.classList.remove("active");
+      brushModeBtn.classList.remove("active");
+      if (btn) btn.classList.add("active");
+      statusEl.innerHTML = msg;
+    }
+
+    tapDetectBtn.addEventListener("click", () => {
+      setMode(
+        "tapDetect",
+        tapDetectBtn,
+        "<b>Tap Logo Auto:</b> Star/logo ke center mein 1 baar tap karein — tool khud logo pixels select karke soft heal karega."
+      );
+    });
+
+    brushModeBtn.addEventListener("click", () => {
+      setMode(
+        "brush",
+        brushModeBtn,
+        "<b>Soft Brush:</b> Logo ke upar ungli/mouse fer kar chhodein — auto soft heal hoga."
+      );
     });
 
     function saveHistory() {
@@ -178,7 +204,7 @@
           ctx.drawImage(img, 0, 0, w, h);
           history = [];
           saveHistory();
-          statusEl.textContent = "Photo ready hai. Watermark par Auto Soft Brush chalayein ya Auto Corner Heal dabayein.";
+          statusEl.textContent = "Photo load ho gayi. Auto Scan Corners dabayein ya logo par tap karein.";
         };
         img.src = ev.target.result;
       };
@@ -222,7 +248,80 @@
       ctx.restore();
     }
 
-    // Advance Auto Soft Heal: multi-directional patch matching + soft edge feathering
+    function detectLogoAtPoint(d, w, h, cx, cy, radius, outMask, allowFallback) {
+      const outerR = Math.round(radius * 1.45);
+      const rs = [], gs = [], bs = [];
+
+      for (let y = Math.max(0, cy - outerR); y < Math.min(h, cy + outerR); y++) {
+        for (let x = Math.max(0, cx - outerR); x < Math.min(w, cx + outerR); x++) {
+          const dist = Math.hypot(x - cx, y - cy);
+          if (dist >= radius * 0.95 && dist <= outerR) {
+            const idx = (y * w + x) * 4;
+            rs.push(d[idx]);
+            gs.push(d[idx + 1]);
+            bs.push(d[idx + 2]);
+          }
+        }
+      }
+
+      if (!rs.length) return 0;
+
+      rs.sort((a, b) => a - b);
+      gs.sort((a, b) => a - b);
+      bs.sort((a, b) => a - b);
+      const mid = Math.floor(rs.length / 2);
+      const bgR = rs[mid], bgG = gs[mid], bgB = bs[mid];
+
+      const tapIdx = (Math.max(0, Math.min(h - 1, cy)) * w + Math.max(0, Math.min(w - 1, cx))) * 4;
+      const logoR = d[tapIdx], logoG = d[tapIdx + 1], logoB = d[tapIdx + 2];
+      const logoDiff = Math.hypot(logoR - bgR, logoG - bgG, logoB - bgB);
+
+      let detectedCount = 0;
+      for (let y = Math.max(0, cy - radius); y < Math.min(h, cy + radius); y++) {
+        for (let x = Math.max(0, cx - radius); x < Math.min(w, cx + radius); x++) {
+          const dist = Math.hypot(x - cx, y - cy);
+          if (dist > radius) continue;
+          const idx = (y * w + x) * 4;
+          const diffBg = Math.hypot(d[idx] - bgR, d[idx + 1] - bgG, d[idx + 2] - bgB);
+          const diffTap = Math.hypot(d[idx] - logoR, d[idx + 1] - logoG, d[idx + 2] - logoB);
+
+          if ((logoDiff > 22 && diffTap < Math.max(45, logoDiff * 0.8)) || diffBg > 38) {
+            outMask[y * w + x] = 1;
+            detectedCount++;
+          }
+        }
+      }
+
+      if (detectedCount < 15 && allowFallback) {
+        const rFall = Math.max(10, Math.round(radius * 0.55));
+        for (let y = Math.max(0, cy - rFall); y < Math.min(h, cy + rFall); y++) {
+          for (let x = Math.max(0, cx - rFall); x < Math.min(w, cx + rFall); x++) {
+            if (Math.hypot(x - cx, y - cy) <= rFall) {
+              outMask[y * w + x] = 1;
+              detectedCount++;
+            }
+          }
+        }
+      }
+
+      return detectedCount;
+    }
+
+    function dilateMask(maskArr, w, h) {
+      const out = new Uint8Array(maskArr);
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          if (maskArr[y * w + x]) {
+            out[y * w + (x - 1)] = 1;
+            out[y * w + (x + 1)] = 1;
+            out[(y - 1) * w + x] = 1;
+            out[(y + 1) * w + x] = 1;
+          }
+        }
+      }
+      return out;
+    }
+
     function applyAutoSoftHeal(snapshot, maskArr) {
       if (!snapshot || !maskArr) return;
       const w = canvas.width;
@@ -246,15 +345,11 @@
       }
       if (!total) return;
 
-      // Build distance-to-outside-edge map for smooth feathering
-      const distMap = new Float32Array(w * h);
-      const work = new Uint8Array(maskArr);
       const dirs8 = [
         [-1, 0], [1, 0], [0, -1], [0, 1],
         [-1, -1], [1, -1], [-1, 1], [1, 1]
       ];
 
-      // Gather clean surrounding texture patches
       const searchPad = 36;
       const sx0 = Math.max(4, minX - searchPad);
       const sx1 = Math.min(w - 5, maxX + searchPad);
@@ -274,6 +369,7 @@
         }
       }
 
+      const work = new Uint8Array(maskArr);
       let left = total;
       let iter = 0;
       const filledOrder = [];
@@ -302,21 +398,17 @@
         for (let i = 0; i < ring.length; i++) {
           const { x, y } = ring[i];
 
-          // Average known neighbors for smooth color continuity
           let nr = 0, ng = 0, nb = 0, nc = 0;
           for (let k = 0; k < dirs8.length; k++) {
             const nx = x + dirs8[k][0];
             const ny = y + dirs8[k][1];
             if (nx >= 0 && nx < w && ny >= 0 && ny < h && !work[ny * w + nx]) {
               const ni = (ny * w + nx) * 4;
-              nr += d[ni];
-              ng += d[ni + 1];
-              nb += d[ni + 2];
+              nr += d[ni]; ng += d[ni + 1]; nb += d[ni + 2];
               nc++;
             }
           }
 
-          // Find closest matching clean texture patch
           let bestPatch = null;
           let bestErr = Infinity;
           for (let p = 0; p < patches.length; p++) {
@@ -368,14 +460,12 @@
             d[outIdx + 2] = Math.round(avgB);
           }
           d[outIdx + 3] = 255;
-          distMap[y * w + x] = iter;
           work[y * w + x] = 0;
           filledOrder.push(y * w + x);
           left--;
         }
       }
 
-      // Soft multi-pass smoothing inside healed region to remove harsh pixel seams
       const smoothPasses = Math.max(1, Math.round(softness * 4));
       const temp = new Uint8ClampedArray(d);
       for (let pass = 0; pass < smoothPasses; pass++) {
@@ -409,18 +499,61 @@
       saveHistory();
     }
 
+    autoScanBtn.addEventListener("click", () => {
+      if (!originalImage) return;
+      statusEl.textContent = "Konon mein logo scan ho raha hai...";
+      const w = canvas.width;
+      const h = canvas.height;
+      const r = Math.max(24, Number(sizeInput.value));
+      const snap = ctx.getImageData(0, 0, w, h);
+      const mask = new Uint8Array(w * h);
+
+      const corners = [
+        { x: w - Math.round(r * 1.25), y: h - Math.round(r * 1.25) },
+        { x: Math.round(r * 1.25), y: h - Math.round(r * 1.25) },
+        { x: w - Math.round(r * 1.25), y: Math.round(r * 1.25) },
+        { x: Math.round(r * 1.25), y: Math.round(r * 1.25) }
+      ];
+
+      setTimeout(() => {
+        let found = 0;
+        for (const c of corners) {
+          found += detectLogoAtPoint(snap.data, w, h, c.x, c.y, r, mask, false);
+        }
+        if (found > 12) {
+          applyAutoSoftHeal(snap, dilateMask(mask, w, h));
+          statusEl.textContent = "Auto Corner Scan complete! Agar logo kisi aur jagah ho toh us par 1 tap karein.";
+        } else {
+          statusEl.textContent = "Konon mein clear logo nahi mila — logo ke upar 1 baar tap karein.";
+        }
+      }, 15);
+    });
+
     function onPointerDown(e) {
       if (!originalImage) return;
+      const pt = getCanvasPoint(e);
+
+      if (mode === "tapDetect") {
+        statusEl.textContent = "Logo detect ho raha hai...";
+        const rangeR = Number(sizeInput.value);
+        const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const mask = new Uint8Array(canvas.width * canvas.height);
+        setTimeout(() => {
+          detectLogoAtPoint(snap.data, canvas.width, canvas.height, pt.x, pt.y, rangeR, mask, true);
+          applyAutoSoftHeal(snap, dilateMask(mask, canvas.width, canvas.height));
+          statusEl.textContent = "Auto Detect & Soft Heal complete!";
+        }, 15);
+        return;
+      }
+
       drawing = true;
       strokeSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
       strokeMask = new Uint8Array(canvas.width * canvas.height);
-      const pt = getCanvasPoint(e);
       addMaskCircle(pt.x, pt.y, Number(sizeInput.value));
-      statusEl.textContent = "Area select ho raha hai... ungli chhodte hi Auto Soft heal hoga.";
     }
 
     function onPointerMove(e) {
-      if (!drawing || !originalImage) return;
+      if (!drawing || !originalImage || mode !== "brush") return;
       if (e.cancelable) e.preventDefault();
       const pt = getCanvasPoint(e);
       addMaskCircle(pt.x, pt.y, Number(sizeInput.value));
@@ -433,10 +566,10 @@
       const msk = strokeMask;
       strokeSnapshot = null;
       strokeMask = null;
-      statusEl.textContent = "Auto Soft heal chal raha hai...";
+      statusEl.textContent = "Soft heal chal raha hai...";
       setTimeout(() => {
         applyAutoSoftHeal(snap, msk);
-        statusEl.textContent = "Auto Soft heal complete! Zaroorat pade toh dobara chalayein ya Download PNG dabayein.";
+        statusEl.textContent = "Done! Download PNG se save karein.";
       }, 15);
     }
 
@@ -447,33 +580,6 @@
     canvas.addEventListener("touchstart", onPointerDown, { passive: false });
     canvas.addEventListener("touchmove", onPointerMove, { passive: false });
     window.addEventListener("touchend", onPointerUp);
-
-    // One-tap Auto Corner Heal (bottom-right corner where logos often sit)
-    autoCornerBtn.addEventListener("click", () => {
-      if (!originalImage) return;
-      const w = canvas.width;
-      const h = canvas.height;
-      const r = Math.max(24, Number(sizeInput.value));
-      const snap = ctx.getImageData(0, 0, w, h);
-      const msk = new Uint8Array(w * h);
-
-      const cx = w - Math.round(r * 1.15);
-      const cy = h - Math.round(r * 1.15);
-      const r2 = r * r;
-
-      for (let y = Math.max(0, cy - r); y < Math.min(h, cy + r); y++) {
-        for (let x = Math.max(0, cx - r); x < Math.min(w, cx + r); x++) {
-          const dx = x - cx, dy = y - cy;
-          if (dx * dx + dy * dy <= r2) msk[y * w + x] = 1;
-        }
-      }
-
-      statusEl.textContent = "Bottom-right corner par Auto Soft heal chal raha hai...";
-      setTimeout(() => {
-        applyAutoSoftHeal(snap, msk);
-        statusEl.textContent = "Auto Corner Heal ho gaya! Kisi aur kone ya hisse ke liye brush se tap karein.";
-      }, 15);
-    });
 
     undoBtn.addEventListener("click", () => {
       if (history.length > 1) {
@@ -489,13 +595,13 @@
       ctx.drawImage(originalImage, 0, 0, canvas.width, canvas.height);
       history = [];
       saveHistory();
-      statusEl.textContent = "Photo original state mein reset ho gayi.";
+      statusEl.textContent = "Original photo reset ho gayi.";
     });
 
     downloadBtn.addEventListener("click", () => {
       if (!originalImage) return;
       const a = document.createElement("a");
-      a.download = "auto-soft-clean.png";
+      a.download = "clean-result.png";
       a.href = canvas.toDataURL("image/png");
       a.click();
     });
