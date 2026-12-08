@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offline Spot / Corner Remover</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #111318;
+      color: #f3f4f6;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: #1c2029;
+      padding: 12px 16px;
+      border-radius: 10px;
+    }
+    canvas {
+      border: 1px solid #374151;
+      border-radius: 8px;
+      max-width: 100%;
+      background: #0b0d11;
+      cursor: crosshair;
+    }
+    button, input[type="file"] {
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid #4b5563;
+      background: #262b36;
+      color: #fff;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #2563eb;
+      border-color: #2563eb;
+    }
+  </style>
+</head>
+<body>
+  <h2>Offline Area Heal / Blur Tool</h2>
+
+  <div class="toolbar">
+    <input type="file" id="upload" accept="image/*" />
+    <label>Brush Size: <input type="range" id="brushSize" min="8" max="80" value="28" /></label>
+    <label>Mode:
+      <select id="mode">
+        <option value="blur">Soft Blur (Fast)</option>
+        <option value="sample">Neighbor Sample Heal</option>
+      </select>
+    </label>
+    <button id="undoBtn">Undo</button>
+    <button id="resetBtn">Reset</button>
+    <button class="primary" id="downloadBtn">Download PNG</button>
+  </div>
+
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const upload = document.getElementById("upload");
+    const brushSizeInput = document.getElementById("brushSize");
+    const modeSelect = document.getElementById("mode");
+    const undoBtn = document.getElementById("undoBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+
+    let originalImg = null;
+    let history = [];
+    let drawing = false;
+
+    function saveState() {
+      if (!canvas.width || !canvas.height) return;
+      history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      if (history.length > 15) history.shift();
+    }
+
+    upload.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          originalImg = img;
+          canvas.width = img.width;
+          canvas.height = img.height;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0);
+          history = [];
+          saveState();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      return {
+        x: (e.clientX - rect.left) * scaleX,
+        y: (e.clientY - rect.top) * scaleY
+      };
+    }
+
+    function applyStroke(x, y) {
+      const r = Number(brushSizeInput.value);
+      const mode = modeSelect.value;
+
+      if (mode === "blur") {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.filter = "blur(10px)";
+        ctx.drawImage(canvas, 0, 0);
+        ctx.restore();
+      } else {
+        const offsetX = r * 1.5;
+        const sx = Math.max(0, Math.min(canvas.width - r * 2, x + offsetX - r));
+        const sy = Math.max(0, Math.min(canvas.height - r * 2, y - r));
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(canvas, sx, sy, r * 2, r * 2, x - r, y - r, r * 2, r * 2);
+        ctx.restore();
+      }
+    }
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (!originalImg) return;
+      saveState();
+      drawing = true;
+      const pos = getPos(e);
+      applyStroke(pos.x, pos.y);
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      if (!drawing) return;
+      const pos = getPos(e);
+      applyStroke(pos.x, pos.y);
+    });
+
+    window.addEventListener("mouseup", () => {
+      drawing = false;
+    });
+
+    undoBtn.addEventListener("click", () => {
+      if (history.length > 1) {
+        history.pop();
+        ctx.putImageData(history[history.length - 1], 0, 0);
+      }
+    });
+
+    resetBtn.addEventListener("click", () => {
+      if (!originalImg) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(originalImg, 0, 0);
+      history = [];
+      saveState();
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      if (!originalImg) return;
+      const link = document.createElement("a");
+      link.download = "edited-offline.png";
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+    });
+  </script>
+</body>
+</html>
